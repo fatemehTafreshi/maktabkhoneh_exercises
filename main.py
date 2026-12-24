@@ -1,13 +1,19 @@
 import random
 from contextlib import asynccontextmanager
+from typing import List
 
-from fastapi import FastAPI, Body, status, HTTPException
+from fastapi import FastAPI, status, HTTPException, Path
+
+from database import Base, engine
+from requests.CostRequest import CostRequestSchema, CostRequestUpdate
+from resposes.CostResponse import CostResponse
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         print("starting lifespan")
+        Base.metadata.create_all(engine)
         yield
         print("finished lifespan")
     except Exception:
@@ -15,7 +21,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-
 costs = []
 
 
@@ -24,22 +29,22 @@ def read_root():
     return {"Hello": "World"}
 
 
-@app.post("/items", status_code=status.HTTP_201_CREATED)
-def create_item(description: str = Body(), amount: float = Body()):
+@app.post("/items", status_code=status.HTTP_201_CREATED, response_model=CostResponse)
+def create_item(request: CostRequestSchema):
     cost = {"id": random.randint(1, 1000),
-            "description": description,
-            "amount": amount}
+            "description": request.description,
+            "amount": request.amount}
     costs.append(cost)
     return cost
 
 
-@app.get("/items", status_code=status.HTTP_200_OK)
+@app.get("/items", status_code=status.HTTP_200_OK, response_model=List[CostResponse])
 def get_items():
     return costs
 
 
-@app.get("/items/{item_id}", status_code=status.HTTP_200_OK)
-def get_price_with_id(item_id: int):
+@app.get("/items/{item_id}", status_code=status.HTTP_200_OK, response_model=CostResponse)
+def get_price_with_id(item_id: int = Path()):
     for cost in costs:
         if cost["id"] == item_id:
             return cost
@@ -47,18 +52,18 @@ def get_price_with_id(item_id: int):
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
 
-@app.put("/items/{item_id}", status_code=status.HTTP_200_OK)
-def update_item(item_id: int, description: str = Body(), amount: float = Body()):
+@app.put("/items/{item_id}", status_code=status.HTTP_200_OK, response_model=CostResponse)
+def update_item(request: CostRequestUpdate, item_id: int = Path()):
     for cost in costs:
         if cost['id'] == item_id:
-            cost['description'] = description
-            cost['amount'] = amount
+            cost['description'] = request.description
+            cost['amount'] = request.amount
             return cost
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
 
 @app.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_item(item_id: int):
+def delete_item(item_id: int = Path()):
     for cost in costs:
         if cost['id'] == item_id:
             costs.remove(cost)
