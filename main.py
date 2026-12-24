@@ -1,13 +1,20 @@
 import random
 from contextlib import asynccontextmanager
+from typing import List
 
-from fastapi import FastAPI, Body, status, HTTPException
+from fastapi import FastAPI, status, HTTPException, Path, Depends
+from sqlalchemy.orm import Session
+
+from database import Base, engine, get_db, Cost
+from requests.cost_request import CostRequestSchema, CostRequestUpdate
+from resposes.cost_respose import CostResponse
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
         print("starting lifespan")
+        Base.metadata.create_all(engine)
         yield
         print("finished lifespan")
     except Exception:
@@ -15,7 +22,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-
 costs = []
 
 
@@ -24,41 +30,49 @@ def read_root():
     return {"Hello": "World"}
 
 
-@app.post("/items", status_code=status.HTTP_201_CREATED)
-def create_item(description: str = Body(), amount: float = Body()):
-    cost = {"id": random.randint(1, 1000),
-            "description": description,
-            "amount": amount}
-    costs.append(cost)
-    return cost
+@app.post("/items", status_code=status.HTTP_201_CREATED, response_model=CostResponse)
+def create_item(request: CostRequestSchema, db: Session = Depends(get_db)):
+    new_cost = Cost(id=random.randint(1, 1000), description=request.description, amount=request.amount)
+    db.add(new_cost)
+    db.commit()
+    db.refresh(new_cost)
+    return new_cost
 
 
-@app.get("/items", status_code=status.HTTP_200_OK)
-def get_items():
+@app.get("/items", status_code=status.HTTP_200_OK, response_model=List[CostResponse])
+def get_items(db: Session = Depends(get_db)):
+    costs = db.query(Cost).all()
     return costs
 
 
-@app.get("/items/{item_id}", status_code=status.HTTP_200_OK)
-def get_price_with_id(item_id: int):
-    for cost in costs:
-        if cost["id"] == item_id:
-            return cost
+@app.get("/items/{item_id}", status_code=status.HTTP_200_OK, response_model=CostResponse)
+def get_price_with_id(item_id: int = Path(), db: Session = Depends(get_db)):
+    cost = db.query(Cost).filter(Cost.id == item_id).one_or_none()
+    if cost:
+        return cost
+    else:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
-
-@app.put("/items/{item_id}", status_code=status.HTTP_200_OK)
-def update_item(item_id: int, description: str = Body(), amount: float = Body()):
-    for cost in costs:
-        if cost['id'] == item_id:
-            cost['description'] = description
-            cost['amount'] = amount
-            return cost
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
+@app.put("/items/{item_id}", status_code=status.HTTP_200_OK, response_model=CostResponse)
+def update_item(request: CostRequestUpdate, item_id: int = Path(), db: Session = Depends(get_db)):
+    cost = db.query(Cost).filter(Cost.id == item_id).one_or_none()
+    if cost:
+        cost.description = request.description
+        cost.amount = request.amount
+        db.add(cost)
+        db.commit()
+        db.refresh(cost)
+        return cost
+    else:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
 
 
 @app.delete("/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_item(item_id: int):
-    for cost in costs:
-        if cost['id'] == item_id:
-            costs.remove(cost)
+def delete_item(item_id: int = Path(), db: Session = Depends(get_db)):
+    cost = db.query(Cost).filter(Cost.id == item_id).one_or_none()
+    if cost:
+        db.delete(cost)
+        db.commit()
+    else:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Item not found")
